@@ -1,6 +1,7 @@
 import streamlit as st
 from utils.parser import extract_text_from_pdf
-from utils.agent import analyze_resume
+from utils.agent import analyze_resume, chat_with_ai
+
 
 # PDF
 from reportlab.platypus import SimpleDocTemplate, Paragraph
@@ -8,10 +9,12 @@ from reportlab.lib.styles import getSampleStyleSheet
 
 st.set_page_config(page_title="AI Career Copilot", page_icon="🤖")
 
-st.title("🤖 AI Career Copilot")
+st.title("🤖 AI Career Copilot")# Initialize session state
+if "messages" not in st.session_state:
+    st.session_state.messages = []
 
 # -------------------------------
-# 📄 PDF GENERATION FUNCTION
+# 📄 PDF FUNCTION
 # -------------------------------
 def generate_pdf(result):
     file_path = "report.pdf"
@@ -19,93 +22,80 @@ def generate_pdf(result):
     styles = getSampleStyleSheet()
 
     content = []
-
-    content.append(Paragraph(f"Resume Score: {result['score']}", styles["Normal"]))
-    content.append(Paragraph(f"Missing Skills: {result['missing_skills']}", styles["Normal"]))
+    content.append(Paragraph(f"Score: {result['score']}", styles["Normal"]))
+    content.append(Paragraph(f"Skills: {result['missing_skills']}", styles["Normal"]))
     content.append(Paragraph(f"Suggestions: {result['suggestions']}", styles["Normal"]))
-    content.append(Paragraph(f"Interview Questions: {result['interview_questions']}", styles["Normal"]))
+    content.append(Paragraph(f"Questions: {result['interview_questions']}", styles["Normal"]))
 
     doc.build(content)
     return file_path
 
-
 # -------------------------------
-# 📤 INPUT SECTION
+# INPUT
 # -------------------------------
 uploaded_file = st.file_uploader("📄 Upload Resume (PDF)", type="pdf")
 job_desc = st.text_area("📝 Paste Job Description")
 
 # -------------------------------
-# 🔍 ANALYZE BUTTON
+# ANALYZE
 # -------------------------------
 if st.button("🔍 Analyze"):
 
     if uploaded_file and job_desc:
-        with st.spinner("Analyzing... Please wait ⏳"):
+        with st.spinner("Analyzing..."):
 
             resume_text = extract_text_from_pdf(uploaded_file)
+
+            # Save for chat
+            st.session_state["resume_text"] = resume_text
+
             result = analyze_resume(resume_text, job_desc)
 
         st.success("✅ Analysis Complete!")
 
-        # -------------------------------
-        # 📊 DISPLAY RESULTS
-        # -------------------------------
+        # Display
         st.subheader("📊 Resume Analysis")
 
-        # Score
         st.metric("Resume Score", result["score"])
 
-        # Missing Skills
         st.markdown("### ❌ Missing Skills")
-        if isinstance(result["missing_skills"], str):
-            skills = result["missing_skills"].split(",")
-        else:
-            skills = result["missing_skills"]
+        for s in result["missing_skills"].split(","):
+            st.write(f"- {s.strip()}")
 
-        for skill in skills:
-            st.write(f"- {skill.strip()}")
+        st.markdown("### 💡 Suggestions")
+        for s in result["suggestions"].split("\n"):
+            if s.strip():
+                st.write(f"- {s.strip()}")
 
-        # Suggestions
-        st.markdown("### 💡 Improvement Suggestions")
-        st.write(result["suggestions"])
-
-        # Interview Questions
         st.markdown("### 🎤 Interview Questions")
-        st.write(result["interview_questions"])
+        for q in result["interview_questions"].split("\n"):
+            if q.strip():
+                st.write(f"- {q.strip()}")
 
-        # -------------------------------
-        # 📄 DOWNLOAD PDF
-        # -------------------------------
-        pdf_path = generate_pdf(result)
-
-        with open(pdf_path, "rb") as f:
-            st.download_button(
-                "📄 Download Report",
-                f,
-                file_name="AI_Career_Report.pdf"
-            )
+        # PDF
+        pdf = generate_pdf(result)
+        with open(pdf, "rb") as f:
+            st.download_button("📄 Download Report", f, "report.pdf")
 
     else:
-        st.warning("⚠️ Please upload resume and enter job description")
-
+        st.warning("Upload resume + job description")
 
 # -------------------------------
-# 💬 CHAT INTERFACE
+# 💬 CHAT
 # -------------------------------
 st.markdown("---")
-st.subheader("💬 Ask Career Questions")
+st.subheader("💬 Career Chat")
 
-if "messages" not in st.session_state:
-    st.session_state.messages = []
+if "resume_text" not in st.session_state:
+    st.info("Upload resume to get personalized answers")
 
-# Show chat history
+# Show history
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
 
-# Chat input
-user_input = st.chat_input("Ask something about your career...")
+# Input
+user_input = st.chat_input("Ask career questions...")
 
 if user_input:
     st.session_state.messages.append({"role": "user", "content": user_input})
@@ -113,11 +103,16 @@ if user_input:
     with st.chat_message("user"):
         st.markdown(user_input)
 
-    # AI response (reuse agent)
     with st.chat_message("assistant"):
-        response = analyze_resume(user_input, user_input)
-        reply = str(response)
+        # ✅ THIS IS THE FIX
+        reply = chat_with_ai(
+            user_input,
+            st.session_state.get("resume_text")
+        )
+        clean_lines = reply.split("\n")
 
-        st.markdown(reply)
+        for line in clean_lines:
+            if line.strip() and len(line) < 200:
+                st.write(f"- {line.strip()}")
 
     st.session_state.messages.append({"role": "assistant", "content": reply})
